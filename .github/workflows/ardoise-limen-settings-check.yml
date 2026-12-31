@@ -1,0 +1,34 @@
+name: LIMEN Settings Windows build (isolated)
+on:
+  push:
+    branches:
+      - qa/limen-siri-settings-center
+permissions:
+  contents: read
+jobs:
+  settings-build:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    env:
+      WACOS_EDICAO_UNICA: '1'
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify central settings source
+        run: |
+          $src = Get-Content -Raw apps/ajustes/src/paginas2.rs
+          $siri = $src.Substring($src.IndexOf('pub fn inteligencia()'), $src.IndexOf('// ================= Central de Controle') - $src.IndexOf('pub fn inteligencia()'))
+          $island = $src.Substring($src.IndexOf('pub fn ilha_dinamica()'))
+          if (-not $siri.Contains('let mut ia = vec![toggle("Assistente de voz"')) { throw 'Voice group missing in Siri' }
+          if ($island.Contains('let mut ia = vec![toggle("Assistente de voz"')) { throw 'Duplicate voice group' }
+          if (-not $island.Contains('link_subpagina("Assistente de voz", "Siri", inteligencia')) { throw 'Island shortcut missing' }
+          Write-Host 'Central layout static checks passed'
+      - name: Compile Settings release
+        run: |
+          cargo build --locked --release -p wacos-ajustes
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
