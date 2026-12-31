@@ -1,0 +1,28 @@
+name: LIMEN integrated Windows qualification
+on:
+  push:
+    branches: ['qa/limen-integrated-01']
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Animation timing regression
+        run: cargo test --locked --release -p wacos-shell quadro_tests -- --nocapture
+      - name: Artwork identity regression
+        run: cargo test --locked --release -p wacos-shell escolha_capa_tests -- --nocapture
+      - name: Desktop layering regression
+        run: cargo test --locked --release -p wacos-shell camada_da_mesa_inclui_widgets_e_respeita_papel_vivo -- --nocapture
+      - name: Existing island regression tests
+        run: cargo test --locked --release -p wacos-shell ilha:: -- --nocapture
+      - name: Build candidate shell and settings
+        run: cargo build --locked --release -p wacos-shell -p wacos-ajustes
