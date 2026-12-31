@@ -14,7 +14,7 @@ This is a noncommercial personal-lab contribution note. It is not a WacOS releas
 
 ## Relation to upstream work
 
-- [#1719](https://github.com/renzyxreal/WacOS/issues/1719): [a separate patch branch](https://github.com/suvorovpravda/WacOS/tree/fix/siri-codex-path-1719) has four passing Windows resolver tests and a successful Shell build in [CI](https://github.com/suvorovpravda/WacOS/actions/runs/53019856040). The patched binary has not yet been functionally tested in this guest. The build-74 installer result does not qualify the patch.
+- [#1719](https://github.com/renzyxreal/WacOS/issues/1719): [a separate patch branch](https://github.com/suvorovpravda/WacOS/tree/fix/siri-codex-path-1719) has four passing Windows resolver tests and a successful Shell build in [CI](https://github.com/suvorovpravda/WacOS/actions/runs/53019856040). A subsequent [Windows launch smoke](https://github.com/suvorovpravda/WacOS/actions/runs/53039565487) passed three synthetic end-to-end checks for the actual resolver, quote/arguments/stdin through cmd.exe, and nonzero exit propagation, using only a fake CLI. The patched binary has not yet been functionally tested in this guest. The build-74 installer result does not qualify the patch.
 - [#1720](https://github.com/renzyxreal/WacOS/issues/1720): long-term collaboration proposal.
 - [#1421](https://github.com/renzyxreal/WacOS/issues/1421): experimental shell startup issue. [#60](https://github.com/renzyxreal/WacOS/issues/60): earlier discussion of replacing Explorer; [#1518](https://github.com/renzyxreal/WacOS/issues/1518): restart lifecycle issue.
 
