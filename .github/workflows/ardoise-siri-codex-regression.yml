@@ -1,0 +1,34 @@
+name: Siri Codex path regression (fork only)
+on:
+  push:
+    branches: [fix/siri-codex-path-1719]
+permissions:
+  contents: read
+jobs:
+  verify-windows:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Resolver unit tests (no model, no account)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $PWD 'rust-teste/shell/src/codex_path.rs'
+          $work = Join-Path $env:RUNNER_TEMP 'wacos-siri-1719'
+          New-Item -ItemType Directory -Path $work -Force | Out-Null
+          $harness = Join-Path $work 'harness.rs'
+          $normalized = $source.Replace('\','/')
+          ('#[path = "' + $normalized + '"] mod codex_path;') | Set-Content -LiteralPath $harness -Encoding utf8
+          rustc --edition=2021 --test $harness -o "$work/tests.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$work/tests.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build affected Windows application
+        working-directory: rust-teste
+        shell: pwsh
+        run: |
+          cargo build --locked -p wacos-shell
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
