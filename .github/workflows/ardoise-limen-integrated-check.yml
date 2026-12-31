@@ -17,12 +17,17 @@ jobs:
         with:
           persist-credentials: false
       - name: Animation timing regression
-        run: cargo test --locked --release -p wacos-shell quadro_tests -- --nocapture
+        run: |
+          cargo test --locked --release -p wacos-shell quadro_tests -- --nocapture
       - name: Artwork identity regression
-        run: cargo test --locked --release -p wacos-shell escolha_capa_tests -- --nocapture
+        run: |
+          cargo test --locked --release -p wacos-shell escolha_capa_tests -- --nocapture
       - name: Desktop layering regression
-        run: cargo test --locked --release -p wacos-shell camada_da_mesa_inclui_widgets_e_respeita_papel_vivo -- --nocapture
+        run: |
+          cargo test --locked --release -p wacos-shell camada_da_mesa_inclui_widgets_e_respeita_papel_vivo -- --nocapture
       - name: Existing island regression tests
-        run: cargo test --locked --release -p wacos-shell ilha:: -- --nocapture
+        run: |
+          cargo test --locked --release -p wacos-shell ilha:: -- --nocapture
       - name: Build candidate shell and settings
-        run: cargo build --locked --release -p wacos-shell -p wacos-ajustes
+        run: |
+          cargo build --locked --release -p wacos-shell -p wacos-ajustes
