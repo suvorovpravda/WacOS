@@ -1,3 +1,10 @@
+
+<p align="center"><strong>FR · EN · RU</strong> — <a href="LANGUAGES.md#fr">Français</a> · <a href="LANGUAGES.md#en">English</a> · <a href="LANGUAGES.md#ru">Русский</a></p>
+
+**FR :** fork personnel de contribution WacOS, pour VOX (voix) et LIMEN (îlot natif). **EN:** personal WacOS contribution fork, for VOX (voice) and LIMEN (native island). **RU:** персональный форк для вкладов в WacOS: VOX (голос) и LIMEN (встроенная панель).
+
+[VOX · Siri/Codex](https://github.com/suvorovpravda/WacOS/tree/fix/siri-codex-path-1719) · [LIMEN · Dynamic Island audit](https://github.com/suvorovpravda/WacOS/tree/limen/dynamic-island-research). Upstream: [renzyxreal/WacOS](https://github.com/renzyxreal/WacOS); original licence and copyright unchanged; no redistribution or commercial use without permission.
+
 <div align="center">
 
 <img src="docs/logo-256.png" alt="WacOS logo" width="128" height="128">
