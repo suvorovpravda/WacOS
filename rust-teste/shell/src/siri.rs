@@ -115,6 +115,8 @@ fn contexto() -> String {
         s
     }
 }
+#[path = "codex_path.rs"]
+mod codex_path;
 /// o executável do Codex. Primeiro o CLI que vem dentro do app Codex (Microsoft Store, o mais novo instalado): em 01/12/2026
 /// o "codex" não estava no PATH e a cópia velha em %USERPROFILE%\.codex\.sandbox-bin (0.160) recusava o modelo padrão da
 /// conta ("gpt-6.2-astra ... not supported"), então a Ilha não respondia; o do app (0.171) responde. Depois o do PATH,
@@ -193,7 +195,12 @@ fn comando_cli_modelo(pv: &sr::Provedor, outro: Option<&str>, ag: bool) -> Strin
     let m = outro.map(|x| x.to_string()).unwrap_or_else(|| shell::setting("siri_modelo", ""));
     let seguro = !m.is_empty() && m.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_'));
     if let Some(resto) = pv.caminho.strip_prefix("codex ") {
-        let exe = acha_codex().unwrap_or_else(|| "codex".into());
+        let encontrado = acha_codex();
+        let exe = if !ag && (encontrado.is_none() || encontrado.as_deref() == Some("codex")) {
+            codex_path::installed().or(encontrado)
+        } else {
+            encontrado
+        }.unwrap_or_else(|| "codex".into());
         // com espaço no caminho, o cmd /c precisa das aspas de fora
         let exe_q = if exe.contains(' ') { format!("\"{exe}\"") } else { exe };
         let modelo = if seguro && !m.starts_with("claude") && !matches!(m.as_str(), "opus" | "sonnet" | "haiku" | "fable") { format!("-m {m} ") } else { String::new() };
