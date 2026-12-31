@@ -1,5 +1,5 @@
 
-<p align="center"><strong>FR · EN · RU</strong> — <a href="LANGUAGES.md#fr">Français</a> · <a href="LANGUAGES.md#en">English</a> · <a href="LANGUAGES.md#ru">Русский</a></p>
+<p align="center"><strong>FR · EN · RU</strong> — <a href="README.fr.md">Français</a> · <a href="README.md">English</a> · <a href="README.ru.md">Русский</a></p>
 
 **FR :** fork personnel de contribution WacOS, pour VOX (voix) et LIMEN (îlot natif). **EN:** personal WacOS contribution fork, for VOX (voice) and LIMEN (native island). **RU:** персональный форк для вкладов в WacOS: VOX (голос) и LIMEN (встроенная панель).
 
