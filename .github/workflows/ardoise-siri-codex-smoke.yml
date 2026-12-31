@@ -1,0 +1,26 @@
+name: Siri Codex launch smoke (synthetic)
+on:
+  push:
+    branches: [qa/siri-codex-launch-smoke]
+permissions:
+  contents: read
+jobs:
+  smoke-windows:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile fake CLI and exercise actual resolver
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'Ardoise Codex Smoke'
+          New-Item -ItemType Directory -Path $work -Force | Out-Null
+          rustc --edition=2021 qa/ardoise-codex-fixture.rs -o "$work/codex.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc --edition=2021 qa/ardoise-siri-codex-smoke.rs -o "$work/smoke.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$work/smoke.exe" $work
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
