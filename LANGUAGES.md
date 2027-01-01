@@ -1,9 +1,7 @@
 # WacOS — contribution VOX — FR · EN · RU
 
-> **État courant / Current status / Текущее состояние · 2027-01-01.** [FR / EN / RU](STATUS.md)
-> FR : LIMEN-01 : 15/15 exécutions, 11 tests distincts, Shell/Settings compilés ; personnalisation et voix en travaux séparés. Pas de qualification graphique ni PR amont.
-> EN: LIMEN-01: 15/15 executions, 11 distinct tests, Shell/Settings compiled; personalization and voice worked on separately. No visual qualification or upstream PR.
-> RU: LIMEN-01: 15/15 запусков, 11 уникальных тестов, Shell/Settings собраны; настройка и голос разрабатываются отдельно. Нет визуальной квалификации или PR в исходный проект.
+> **État courant / Current status / Текущее состояние.** [FR / EN / RU](STATUS.md)
+> Source unique actualisée / Single current source / Единый актуальный источник.
 > Les états datés ci-dessous restent historiques. / Dated entries below remain historical. / Датированные записи ниже исторические.
 
 [Français](#fr) · [English](#en) · [Русский](#ru)
