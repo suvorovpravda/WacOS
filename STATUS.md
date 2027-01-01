@@ -13,3 +13,8 @@
 - VOX: [исправление Siri/Codex #1719](https://github.com/suvorovpravda/WacOS/tree/fix/siri-codex-path-1719), [CI с фиктивной CLI](https://github.com/suvorovpravda/WacOS/actions/runs/53039565487); микрофон и реальный поставщик не квалифицированы. Строго локальный голосовой маршрут разрабатывается отдельно.
 - LIMEN: [комплексный нативный кандидат](https://github.com/suvorovpravda/WacOS/tree/feat/limen-integrated-01), центр Siri и предложения #1523, #1480, #1627; авторство в [контракте](https://github.com/suvorovpravda/WacOS/blob/feat/limen-integrated-01/LIMEN-INTEGRATED-01.md). [Windows CI](https://github.com/suvorovpravda/WacOS/actions/runs/53056748103) успешен: 15/15 запусков, 11 уникальных тестов, сборки Shell/Settings release. Визуальная проверка впереди. Настройка интерфейса разрабатывается; результат не заявлен.
 - Локализация FR/EN/RU продолжается; полное покрытие интерфейса не заявлено. Нет новых бинарных файлов, развёртываний или объединений в исходном проекте.
+
+## Candidats / Candidates / Кандидаты — 2027-01-01
+FR : propositions de personnalisation My PC et de transcription strictement locale préparées séparément. Patches encore non publiés ; contre-recette indépendante et tests graphiques Windows nécessaires. Aucun changement de fonctionnalité sur main.
+EN: My PC customization and strict-local speech input candidates prepared separately. Patches not yet published; independent review and Windows UI tests needed. No behavior changes on main.
+RU: отдельно подготовлены кандидаты настройки My PC и строго локального распознавания. Патчи ещё не опубликованы; необходимы независимая проверка и визуальные тесты Windows. Поведение main не изменено.
