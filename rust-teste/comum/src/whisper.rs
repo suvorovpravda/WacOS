@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::Mutex;
 
+/// Opção de ilha_ia_ouvir que proíbe qualquer outro serviço de transcrição.
+pub const SOMENTE_LOCAL: &str = "whisper_local";
 pub const REL: &str = "b5907";
 pub const HF_REV: &str = "5359861c739e955e79d9a303bcbc70fb988958b1";
 
