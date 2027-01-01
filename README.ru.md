@@ -1,6 +1,7 @@
 # WacOS — русский перевод
 
-> **Текущее состояние / État / Status · 2027-01-01.** [FR / EN / RU](STATUS.md) — LIMEN-01: 15/15 запусков, 11 уникальных тестов, Shell/Settings собраны; настройка и голос разрабатываются отдельно. Нет визуальной квалификации или PR в исходный проект.
+> **État courant / Current status / Текущее состояние.** [FR / EN / RU](STATUS.md)
+> Source unique actualisée / Single current source / Единый актуальный источник.
 
 [English, оригинал автора](README.md) · [Français](README.fr.md) · Русский
 
