@@ -4,6 +4,7 @@
 //   whisper / groq / openai / gemini: o escolhido primeiro; falhou (sem crédito, 429, sem internet), o próximo grátis
 //   (Whisper local -> Groq). A OpenAI e o Gemini só entram quando escolhidos.
 //   windows: o reconhecimento do Windows
+//   whisper_local: só o Whisper neste PC, sem reserva (ver voz_stt.rs)
 // Cada troca vai para o log com o motivo e aparece um aviso curto na Ilha.
 //
 // Whisper local: o whisper-server.exe do whisper.cpp oficial (comum::whisper baixa e confere), aberto uma vez com o
@@ -12,77 +13,10 @@
 // sozinho depois de 10 min sem uso (libera a memória da placa). Fica num Job Object: fecha junto com o Shell.
 // Groq: a API compatível com a da OpenAI (whisper-large-v3-turbo), com a chave colada nos Ajustes (cifrada, índice 101).
 
-pub const CHAVE_GROQ: usize = 101;
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Fonte {
-    Whisper,
-    Groq,
-    OpenAI,
-    Gemini,
-}
-impl Fonte {
-    fn nome(self) -> &'static str {
-        match self {
-            Fonte::Whisper => "Whisper (no PC)",
-            Fonte::Groq => "Groq",
-            Fonte::OpenAI => "OpenAI",
-            Fonte::Gemini => "Gemini",
-        }
-    }
-}
-fn whisper_modelo() -> String {
-    shell::setting("ilha_whisper_modelo", comum::whisper::modelo_padrao())
-}
-fn disponivel(f: Fonte) -> bool {
-    match f {
-        Fonte::Whisper => comum::whisper::pronto(&whisper_modelo()),
-        Fonte::Groq => !siri::le_chave(CHAVE_GROQ).is_empty(),
-        Fonte::OpenAI => !siri::le_chave(3).is_empty(),
-        Fonte::Gemini => !siri::le_chave(1).is_empty(),
-    }
-}
-/// a ordem de tentar; vazia = o reconhecimento do Windows
-fn cadeia() -> Vec<Fonte> {
-    let esc = shell::setting("ilha_ia_ouvir", "auto");
-    let primeira = match esc.as_str() {
-        "windows" => return Vec::new(),
-        "whisper" => Some(Fonte::Whisper),
-        "groq" => Some(Fonte::Groq),
-        "openai" => Some(Fonte::OpenAI),
-        "gemini" => Some(Fonte::Gemini),
-        _ => None,
-    };
-    let mut v: Vec<Fonte> = primeira.into_iter().collect();
-    for f in [Fonte::Whisper, Fonte::Groq] {
-        if !v.contains(&f) {
-            v.push(f);
-        }
-    }
-    v.retain(|f| disponivel(*f));
-    v
-}
 /// o idioma para o Whisper ("pt", "en"...): o do WacOS
 fn idioma_whisper() -> String {
     let l = comum::idioma::locale();
     l.split(['-', '_']).next().unwrap_or("en").to_lowercase()
-}
-fn wav_de(pcm: &[u8]) -> Vec<u8> {
-    let mut wav: Vec<u8> = Vec::with_capacity(pcm.len() + 44);
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&16000u32.to_le_bytes());
-    wav.extend_from_slice(&32000u32.to_le_bytes());
-    wav.extend_from_slice(&2u16.to_le_bytes());
-    wav.extend_from_slice(&16u16.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
-    wav.extend_from_slice(pcm);
-    wav
 }
 /// o corpo multipart com o arquivo e os campos
 fn multipart(campos: &[(&str, String)], wav: &[u8]) -> (String, Vec<u8>) {
@@ -110,8 +44,8 @@ static WSERV_VIGIA: AtomicBool = AtomicBool::new(false);
 // 07/12/2026 (o usuário: "deixar esse whisper inativo depois de 10 minutos sem uso, por mais que seja legal acaba
 // consumindo muito"): a escuta do nome não conta como uso. Antes ela renovava o uso a cada minuto e cada barulho
 // transcrito também, e o Whisper (1 GB na placa de vídeo com o CUDA) nunca fechava. Agora, 10 min sem o assistente ser
-// usado de verdade (o nome ouvido, uma pergunta, um ditado), o servidor fecha e a escuta do nome passa para o
-// reconhecimento do Windows; o próximo uso abre o Whisper de novo.
+// usado de verdade (o nome ouvido, uma pergunta, um ditado), o servidor fecha e a escuta do nome pausa no modo só local ou
+// passa para o reconhecimento do Windows; o próximo uso abre o Whisper de novo.
 thread_local! {
     static NA_ESCUTA: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -121,7 +55,7 @@ fn marca_uso() {
         WSERV_USO.store(agora(), Ordering::SeqCst);
     }
 }
-/// 10 min sem uso de verdade: a escuta do nome fica com o reconhecimento do Windows
+/// 10 min sem uso de verdade: pausa do Whisper
 fn whisper_ocioso() -> bool {
     // (11/12/2026, "se reiniciar o app a escuta do nome para": o uso começa a contar agora. Sem isso, o
     // WSERV_USO em 0 contra o GetTickCount64 do Windows (ligado há horas) já parecia 10 min de ociosidade no
@@ -235,8 +169,8 @@ fn whisper_vigia() {
     });
 }
 /// já abre o servidor enquanto a pessoa fala (o modelo carrega no meio tempo)
-fn whisper_prepara() {
-    if cadeia().first() == Some(&Fonte::Whisper) {
+fn whisper_prepara(fontes: &[Fonte]) {
+    if fontes.first() == Some(&Fonte::Whisper) {
         std::thread::spawn(|| {
             let _ = whisper_abre();
         });
@@ -321,54 +255,6 @@ fn transcreve_groq(wav: &[u8]) -> std::result::Result<String, String> {
     log!("voz: Groq transcreveu {} letras em {} ms", t.chars().count(), agora() - t0);
     Ok(t)
 }
-/// o teste sem microfone: --teste-ouvir=<arquivo.wav> (16 kHz mono 16 bits) passa pela cadeia como uma fala de verdade e
-/// grava "<fonte>|<ms>|<texto>" (ou "ERRO|...") em <arquivo.wav>.txt; transcreve duas vezes para medir com o modelo quente
-pub fn teste_ouvir(caminho: &str) -> i32 {
-    let b = std::fs::read(caminho).unwrap_or_default();
-    let Some((pcm, _)) = wav_pcm(&b) else { return 2 };
-    let cad = cadeia();
-    let mut saida = format!("cadeia: {}
-", cad.iter().map(|f| f.nome()).collect::<Vec<_>>().join(" -> "));
-    for _ in 0..2 {
-        let t0 = agora();
-        match transcreve_cadeia(pcm, &cad) {
-            Ok(t) => saida += &format!("{}|{}|{t}|nome: {:?}
-", cad.first().map(|f| f.nome()).unwrap_or("-"), agora() - t0, acha_nome(&t, &shell::setting("ilha_ia_nome", "Jarvis"))),
-            Err(e) => saida += &format!("ERRO|{}|{e}
-", agora() - t0),
-        }
-    }
-    let _ = std::fs::write(format!("{caminho}.txt"), saida);
-    0
-}
-/// transcreve pela cadeia; Ok(texto) ou Err(mensagem para a pessoa). Cada troca vai para o log e para o aviso da Ilha
-fn transcreve_cadeia(pcm: &[u8], cad: &[Fonte]) -> std::result::Result<String, String> {
-    let wav = wav_de(pcm);
-    let mut ultimo = String::new();
-    for (i, f) in cad.iter().enumerate() {
-        let r = match f {
-            Fonte::Whisper => transcreve_whisper(&wav),
-            Fonte::Groq => transcreve_groq(&wav),
-            Fonte::OpenAI => transcreve(pcm, 3),
-            Fonte::Gemini => transcreve(pcm, 1),
-        };
-        match r {
-            Ok(t) => {
-                if i > 0 {
-                    let (de, para) = (cad[0].nome(), f.nome());
-                    let motivo = ultimo.clone();
-                    shell::na_interface(Box::new(move || crate::ilha::ouvir_aviso(de, para, &motivo)));
-                }
-                return Ok(t);
-            }
-            Err(e) => {
-                log!("voz: transcrição no {} falhou ({e}); {}", f.nome(), cad.get(i + 1).map(|p| format!("tenta o {}", p.nome())).unwrap_or_else(|| "nenhum outro".into()));
-                ultimo = e;
-            }
-        }
-    }
-    Err(format!("{} {}", tr("O serviço não transcreveu o áudio:"), ultimo.chars().take(120).collect::<String>()))
-}
 /// modo jogo: fecha o servidor do Whisper (1 GB na placa de vídeo com o CUDA); abre de novo no próximo uso
 pub fn whisper_fecha_jogo() {
     if let Some(mut w) = WSERV.lock().unwrap().take() {
@@ -443,8 +329,7 @@ fn som_de(p: &str) -> String {
     o
 }
 /// o nome está no texto? Some(o resto depois dele). 02/12/2026: compara pelo som (b/v, ch/j, s/z/x, sem "r" antes de
-/// v/b e sem letras dobradas), em até as 6 primeiras palavras, com 1 letra de folga; quando não acha, o log diz a
-/// palavra mais parecida (só ela, não a frase), para ajustar
+/// v/b e sem letras dobradas), em até as 6 primeiras palavras, com 1 letra de folga
 fn acha_nome(texto: &str, nome: &str) -> Option<String> {
     let mut base = so_letras(nome);
     for pre in ["hey", "ei", "ok", "oi"] {
@@ -460,7 +345,6 @@ fn acha_nome(texto: &str, nome: &str) -> Option<String> {
     // 1 letra de diferença para nomes curtos (com 2, "jamais" passava por "jarvis"); 2 a partir de 8 letras
     let tol = if base.chars().count() >= 8 { 2 } else { 1 };
     let palavras: Vec<&str> = texto.split_whitespace().collect();
-    let mut perto: Option<(usize, String)> = None;
     // a palavra sozinha, ou ela juntada com a seguinte ("já revis" -> "jarevis")
     for i in 0..palavras.len().min(6) {
         for junta in 1..=2usize {
@@ -477,14 +361,6 @@ fn acha_nome(texto: &str, nome: &str) -> Option<String> {
                 let resto = palavras[i + junta..].join(" ");
                 return Some(resto.trim_matches(|c: char| c == ',' || c == '.' || c == '!' || c == '?' || c.is_whitespace()).to_string());
             }
-            if junta == 1 && perto.as_ref().map_or(true, |x| d < x.0) {
-                perto = Some((d, cand));
-            }
-        }
-    }
-    if let Some((d, p)) = perto {
-        if d <= 3 {
-            log!("voz: nome não reconhecido (mais parecido: \"{p}\", {d} letras de diferença)");
         }
     }
     None
@@ -496,7 +372,7 @@ fn escuta_palavra_whisper(to: isize, msg: u32, nome: &str, gen: i32) -> u32 {
         return 5000;
     }
     if whisper_ocioso() {
-        return 1000; // volta pelo reconhecimento do Windows (palavra_pelo_whisper)
+        return 1000; // reavalia a rota, sem recorrer ao Windows no modo só local
     }
     NA_ESCUTA.with(|e| e.set(true));
     if whisper_abre().is_err() {
@@ -521,7 +397,7 @@ fn escuta_palavra_whisper(to: isize, msg: u32, nome: &str, gen: i32) -> u32 {
             waveInAddBuffer(wi, &mut hd[i], tam);
         }
         waveInStart(wi);
-        log!("voz: esperando o nome \"{nome}\" (Whisper)");
+        log!("voz: esperando o nome (Whisper)");
         let mut toque = agora();
         let mut idx = 0usize;
         let mut piso = 0.01f64;
@@ -547,11 +423,11 @@ fn escuta_palavra_whisper(to: isize, msg: u32, nome: &str, gen: i32) -> u32 {
             hd[idx].dwFlags &= !WHDR_DONE;
             waveInAddBuffer(wi, &mut hd[idx], tam);
             idx = (idx + 1) % N;
-            // 10 min sem uso de verdade: o Whisper fecha e a escuta do nome passa para o reconhecimento do Windows
+            // 10 min sem uso de verdade: o Whisper fecha e a escuta do nome reavalia a rota
             if agora() - toque > 5000 {
                 toque = agora();
                 if whisper_ocioso() {
-                    log!("voz: 10 min sem usar o assistente: a escuta do nome passa para o reconhecimento do Windows");
+                    log!("voz: 10 min sem usar o assistente: pausa da escuta pelo Whisper");
                     ocioso = true;
                     break;
                 }
@@ -595,7 +471,7 @@ fn escuta_palavra_whisper(to: isize, msg: u32, nome: &str, gen: i32) -> u32 {
                     Ok(t) => {
                         let t = limpa_whisper(&t);
                         if let Some(resto) = acha_nome(&t, nome) {
-                            log!("voz: nome ouvido pelo Whisper (\"{t}\")");
+                            log!("voz: nome ouvido pelo Whisper");
                             WSERV_USO.store(agora(), Ordering::SeqCst); // chamar pelo nome é uso de verdade
                             if gen == PAL_GEN.load(Ordering::SeqCst) {
                                 let pergunta = if resto.chars().count() >= 3 { Box::into_raw(Box::new(resto)) as isize } else { 0 };
@@ -626,11 +502,6 @@ fn escuta_palavra_whisper(to: isize, msg: u32, nome: &str, gen: i32) -> u32 {
 fn falando_agora() -> bool {
     agora() < FALA_FIM.load(Ordering::SeqCst)
 }
-/// usar o Whisper para o nome: ele está pronto e a pessoa não escolheu o reconhecimento do Windows
-fn palavra_pelo_whisper() -> bool {
-    shell::setting("ilha_ia_ouvir", "auto") != "windows" && comum::whisper::pronto(&whisper_modelo()) && !whisper_ocioso()
-}
-
 // ---- interromper falando por cima (02/12/2026: "tem que ter a opção de interromper o bot enquanto ele está falando";
 // depois: "a interrupção tem que ser de uma palavra dita pelo usuário, outros barulhos não podem interromper"). Ajuste
 // ilha_ia_interromper (ligado). Enquanto a resposta toca, o microfone fica aberto; quando há som por 0,5 s, o último
@@ -646,7 +517,7 @@ pub fn vigia_interrupcao(to: HWND, msg_voz: u32, msg_int: u32, resposta: &str) {
     }
     let cad = cadeia();
     // precisa do Whisper no PC (rápido e sem custo para ouvir pedacinhos o tempo todo)
-    if !cad.contains(&Fonte::Whisper) || VIGIA_INT.swap(true, Ordering::SeqCst) {
+    if !cad.fontes().contains(&Fonte::Whisper) || VIGIA_INT.swap(true, Ordering::SeqCst) {
         return;
     }
     let fg = FALA_GEN.load(Ordering::SeqCst);
@@ -677,7 +548,7 @@ fn fala_por_cima(ouvido: &str, resposta: &[String], nome: &str) -> bool {
     let base = so_letras(nome);
     novas.len() >= 2 || novas.iter().any(|p| PARA.contains(&p.as_str()) || (!base.is_empty() && distancia(p, &base) <= 1))
 }
-fn vigia_interrupcao_laco(to: isize, msg_voz: u32, msg_int: u32, fg: i32, cad: Vec<Fonte>, resposta: &str) {
+fn vigia_interrupcao_laco(to: isize, msg_voz: u32, msg_int: u32, fg: i32, cad: Rota, resposta: &str) {
     let resp_palavras = palavras_de(resposta);
     let nome = shell::setting("ilha_ia_nome", "Jarvis");
     if whisper_abre().is_err() {
@@ -777,7 +648,7 @@ fn vigia_interrupcao_laco(to: isize, msg_voz: u32, msg_int: u32, fg: i32, cad: V
         }
         manda(to, msg_voz, gen, Tipo::Parcial, tr("Entendendo…"));
         match transcreve_cadeia(&f, &cad) {
-            Ok(t) => manda(to, msg_voz, gen, Tipo::Final, t),
+            Ok((_, t)) => manda(to, msg_voz, gen, Tipo::Final, t),
             Err(e) => manda(to, msg_voz, gen, Tipo::Erro, e),
         }
         if gen == GEN.load(Ordering::SeqCst) {
