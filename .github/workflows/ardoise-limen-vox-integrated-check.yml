@@ -1,0 +1,47 @@
+name: LIMEN VOX combined Windows candidate
+on:
+  push:
+    branches: ['qa/limen-vox-integrated-02']
+permissions:
+  contents: read
+jobs:
+  common:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Layout unit tests
+        run: |
+          cargo test --locked --release -p wacos-comum ilha_pc:: -- --nocapture
+  combined:
+    runs-on: windows-2022
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Island and metrics tests
+        run: |
+          cargo test --locked --release -p wacos-shell --bin WacOSShell ilha:: -- --nocapture
+      - name: Desktop reveal regression
+        run: |
+          cargo test --locked --release -p wacos-shell --bin WacOSShell camada_da_mesa_inclui_widgets_e_respeita_papel_vivo -- --nocapture
+      - name: Siri CLI resolver tests
+        run: |
+          cargo test --locked --release -p wacos-shell --bin WacOSShell codex_path:: -- --nocapture
+      - name: Strict-local STT with simulated providers
+        run: |
+          cargo test --locked --release -p wacos-shell --test voz_stt -- --nocapture
+      - name: Matched Shell and Settings release build
+        run: |
+          cargo build --locked --release -p wacos-shell -p wacos-ajustes
