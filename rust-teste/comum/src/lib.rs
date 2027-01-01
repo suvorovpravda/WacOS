@@ -40,6 +40,7 @@ pub mod gpu;
 pub mod icones_online;
 pub mod kit; // botão, interruptor, caixa, progresso e segmentos que todos os apps usam
 pub mod idioma;
+pub mod ilha_pc;
 pub mod impressao; // a folha Imprimir do Mac: impressoras, escolhas e o DC (sem o PrintDlgEx do Windows)
 pub mod leopard;
 pub mod nomes;
