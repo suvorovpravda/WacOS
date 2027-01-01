@@ -1,6 +1,8 @@
 
 <p align="center"><strong>FR · EN · RU</strong> — <a href="README.fr.md">Français</a> · <a href="README.md">English</a> · <a href="README.ru.md">Русский</a></p>
 
+> **Current status / État / Состояние · 2027-01-01.** [FR / EN / RU](STATUS.md) — LIMEN-01: 15/15 executions, 11 distinct tests, Shell/Settings compiled; personalization and voice worked on separately. No visual qualification or upstream PR.
+
 **FR :** fork personnel de contribution WacOS, pour VOX (voix) et LIMEN (îlot natif). **EN:** personal WacOS contribution fork, for VOX (voice) and LIMEN (native island). **RU:** персональный форк для вкладов в WacOS: VOX (голос) и LIMEN (встроенная панель).
 
 [VOX · Siri/Codex](https://github.com/suvorovpravda/WacOS/tree/fix/siri-codex-path-1719) · [LIMEN · Dynamic Island audit](https://github.com/suvorovpravda/WacOS/tree/limen/dynamic-island-research). Upstream: [renzyxreal/WacOS](https://github.com/renzyxreal/WacOS); original licence and copyright unchanged; no redistribution or commercial use without permission.
