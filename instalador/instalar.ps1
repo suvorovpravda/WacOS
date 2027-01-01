@@ -50,6 +50,57 @@ if ($Atualizar -and -not (Test-Path (Join-Path $dest 'bin\WacOSShell.exe')) -and
     Write-Host "O WacOS ainda não está instalado neste PC ($dest). Use instalar.cmd."
     Sair
 }
+function Get-WacOSVoiceMigrationState([string]$Text) {
+    if ($Text.Length -gt 0 -and $Text[0] -ceq [char]0xFEFF) { $Text = $Text.Substring(1) }
+    $legacy = @('auto','whisper','groq','openai','gemini','windows')
+    $seen = 0
+    $unknown = $false
+    foreach ($raw in ($Text -split "\x0a")) {
+        $line = $raw.TrimEnd([char]13).TrimEnd([char]32)
+        if ($line.Length -eq 0 -or $line.StartsWith('#')) { continue }
+        $eq = $line.IndexOf('=')
+        $key = if ($eq -lt 0) { $line } else { $line.Substring(0, $eq) }
+        if ($key.Trim() -ine 'ilha_ia_ouvir') { continue }
+        if ($key -cne 'ilha_ia_ouvir' -or $eq -lt 0) { $unknown = $true; continue }
+        $seen++
+        $value = $line.Substring($eq + 1)
+        if ($value -ceq 'whisper_local') { return 'Strict' }
+        if ($legacy -cnotcontains $value) { $unknown = $true }
+    }
+    if ($unknown -or $seen -gt 1) { return 'Unknown' }
+    return 'Legacy'
+}
+function Get-WacOSVoiceConfigState([string]$Path) {
+    # Read only; a missing file is not the same as an unreadable one.
+    try {
+        $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    } catch [System.Management.Automation.ItemNotFoundException] {
+        return 'Legacy'
+    } catch {
+        return 'Unknown'
+    }
+    if ($item.PSIsContainer -or (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) { return 'Unknown' }
+    try {
+        $utf8 = [Text.UTF8Encoding]::new($false, $true)
+        $text = $utf8.GetString([IO.File]::ReadAllBytes($item.FullName))
+        return Get-WacOSVoiceMigrationState $text
+    } catch { return 'Unknown' }
+}
+function Assert-WacOSVoiceMigrationReady([string[]]$Paths) {
+    foreach ($path in $Paths) {
+        if ((Get-WacOSVoiceConfigState $path) -cne 'Legacy') {
+            throw ('VOX: instalacao/atualizacao bloqueada; migracao local nao qualificada. ' +
+                   'Installation/update blocked: strict-local migration not qualified. ' +
+                   'Installation/mise a jour bloquee : migration locale non qualifiee. ' +
+                   'Установка или обновление заблокированы: миграция локального режима не проверена. ' +
+                   'Do not change voice mode automatically.')
+        }
+    }
+}
+# Guard both effective and bundled inputs before applications are closed.
+$voxGuardPaths = @((Join-Path $env:APPDATA 'Shell\ajustes.txt'), (Join-Path $src 'ajustes\ajustes.txt'))
+Assert-WacOSVoiceMigrationReady $voxGuardPaths
+
 $apps = 'WacOSFinder','WacOSSettings','WacOSActivityMonitor','WacOSTerminal','WacOSCalculator','WacOSNotes','WacOSScreenshot','WacOSWindow32Host',
         'WacOSPreview','WacOSReminders','WacOSCalendar','WacOSTextEdit','WacOSClock','WacOSWeather','WacOSContacts','WacOSPhotos',
         'WacOSTimeMachine','WacOSMusic','WacOSQuickTime','WacOSForceQuit','WacOSMaps','WacOSAppStore','WacOSArchiveUtility','WacOSSafari',
@@ -122,6 +173,9 @@ for ($i = 0; $i -lt 10 -and (Get-Process $apps -ErrorAction SilentlyContinue); $
 if (Get-Process $apps -ErrorAction SilentlyContinue) {
     throw 'Close the remaining WacOS apps before trying again.'
 }
+
+# Recheck before copying; this is a containment gate, not a migration implementation.
+Assert-WacOSVoiceMigrationReady $voxGuardPaths
 
 # 1. Programas, ícones e sons
 New-Item -ItemType Directory -Force $dest | Out-Null
