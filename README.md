@@ -1,7 +1,8 @@
 
 <p align="center"><strong>FR · EN · RU</strong> — <a href="README.fr.md">Français</a> · <a href="README.md">English</a> · <a href="README.ru.md">Русский</a></p>
 
-> **Current status / État / Состояние · 2027-01-01.** [FR / EN / RU](STATUS.md) — LIMEN-01: 15/15 executions, 11 distinct tests, Shell/Settings compiled; personalization and voice worked on separately. No visual qualification or upstream PR.
+> **État courant / Current status / Текущее состояние.** [FR / EN / RU](STATUS.md)
+> Source unique actualisée / Single current source / Единый актуальный источник.
 
 **FR :** fork personnel de contribution WacOS, pour VOX (voix) et LIMEN (îlot natif). **EN:** personal WacOS contribution fork, for VOX (voice) and LIMEN (native island). **RU:** персональный форк для вкладов в WacOS: VOX (голос) и LIMEN (встроенная панель).
 
