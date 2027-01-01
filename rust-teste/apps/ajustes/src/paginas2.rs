@@ -562,8 +562,8 @@ pub fn inteligencia() -> Page {
             }, &nome_ia));
             // como entender o que a pessoa fala (01/12/2026: o reconhecimento do Windows voltava vazio no PC do usuário;
             // 02/12/2026, build-63: a OpenAI sem crédito. Agora o padrão é grátis: o Whisper no PC e o Groq de reserva)
-            const OUVIR: [&str; 6] = ["auto", "whisper", "groq", "openai", "gemini", "windows"];
-            ia.push(popup("Entender a fala", &["Automático (Whisper no PC, depois Groq)", "Whisper (no PC, grátis)", "Groq (nuvem, grátis)", "OpenAI", "Gemini", "Reconhecimento do Windows"], || {
+            const OUVIR: [&str; 7] = ["auto", "whisper", "groq", "openai", "gemini", "windows", comum::whisper::SOMENTE_LOCAL];
+            ia.push(popup("Entender a fala", &["Automático (Whisper no PC, depois Groq)", "Whisper (no PC, grátis)", "Groq (nuvem, grátis)", "OpenAI", "Gemini", "Reconhecimento do Windows", "Whisper (somente local)"], || {
                 let v = setting("ilha_ia_ouvir", "auto");
                 OUVIR.iter().position(|x| *x == v).unwrap_or(0) as i32
             }, |i| {
@@ -571,6 +571,14 @@ pub fn inteligencia() -> Page {
                 rebuild();
             }));
             let ouvir = setting("ilha_ia_ouvir", "auto");
+            if ouvir == comum::whisper::SOMENTE_LOCAL {
+                ia.push(note("Só o Whisper neste PC transcreve o áudio (STT). Se falhar, a transcrição para. A IA (LLM) e a voz de resposta (TTS) ainda podem enviar texto à nuvem."));
+                if setting("ilha_ia_palavra", "0") == "1" {
+                    ia.push(note("Após 10 minutos sem uso, a escuta do nome pausa. Use Win+J para reativar o Whisper."));
+                }
+            } else if ouvir == "whisper" {
+                ia.push(note("Se o Whisper falhar, o Groq configurado pode receber o áudio. Se nenhum estiver disponível, o Windows reconhece a fala. Para evitar isso, escolha Whisper (somente local)."));
+            }
             if ouvir != "windows" {
                 // o Whisper no PC: o modelo, o download e o estado
                 use comum::whisper as wh;
@@ -623,17 +631,19 @@ pub fn inteligencia() -> Page {
                         "Baixa o whisper.cpp oficial (do GitHub do projeto) e o modelo (do Hugging Face). Tudo é conferido pelo SHA-256 publicado antes de valer. Sem placa da NVIDIA, roda no processador: o modelo Base é o mais leve."
                     }));
                 }
-                // o Groq: a reserva na nuvem (grátis com conta)
-                let k = comum::siri::le_chave(101);
-                let rot = if k.is_empty() { tr("Nenhuma chave") } else { comum::siri::chave_mascarada(&k) };
-                ia.push(button("Chave do Groq", "Colar chave", || {
-                    let t = texto_copiado();
-                    if !t.is_empty() && t.len() < 200 && !t.contains(char::is_whitespace) {
-                        comum::siri::grava_chave(101, t.trim());
-                    }
-                    rebuild();
-                }, &rot));
-                ia.push(note("O Groq transcreve com o Whisper na nuvem, de graça com uma conta em console.groq.com (API Keys). Copie a chave e aperte Colar chave; ela fica cifrada neste PC. Se o escolhido falhar (sem crédito, limite ou sem internet), a Ilha passa para o próximo grátis e avisa."));
+                if ouvir != wh::SOMENTE_LOCAL {
+                    // o Groq: a reserva na nuvem (grátis com conta)
+                    let k = comum::siri::le_chave(101);
+                    let rot = if k.is_empty() { tr("Nenhuma chave") } else { comum::siri::chave_mascarada(&k) };
+                    ia.push(button("Chave do Groq", "Colar chave", || {
+                        let t = texto_copiado();
+                        if !t.is_empty() && t.len() < 200 && !t.contains(char::is_whitespace) {
+                            comum::siri::grava_chave(101, t.trim());
+                        }
+                        rebuild();
+                    }, &rot));
+                    ia.push(note("O Groq transcreve com o Whisper na nuvem, de graça com uma conta em console.groq.com (API Keys). Copie a chave e aperte Colar chave; ela fica cifrada neste PC. Se o escolhido falhar (sem crédito, limite ou sem internet), a Ilha passa para o próximo grátis e avisa."));
+                }
             }
             ia.push(toggle("Conversa contínua", is1("ilha_ia_continuo", "0"), flag_set_rb("ilha_ia_continuo"), "Depois de responder, a Ilha volta a ouvir sozinha: dá para conversar sem chamar de novo. Ela para quando você fica em silêncio, diz \"pode parar\", \"tchau\" ou \"é só isso\", ou fecha a Ilha."));
             ia.push(toggle("Interromper falando", is1("ilha_ia_interromper", "1"), flag_set_rb("ilha_ia_interromper"), "Enquanto a Ilha fala, fale por cima e ela se cala na hora e ouve o que você disse. Com caixa de som alta, um fone de ouvido evita que a própria voz dela interrompa."));
@@ -647,7 +657,6 @@ pub fn inteligencia() -> Page {
                 ia.push(toggle("Mascote na ilha", is1("ilha_mascote", "0"), flag_set_rb("ilha_mascote"), "Um bichinho que mora na ilha: pisca e olha em volta quando ela está parada e, com o assistente de voz, ouve, pensa e fala junto com a resposta."));
             }
             ia.push(note("Na ilha aberta, a aba Assistente mostra a conversa, as tarefas, os lembretes, os hábitos e o que a IA guardou na memória (com as rotinas). Peça pela voz: “anota comprar pão”, “me lembra às 15h de ligar pro João”, “marca o hábito de ler”, “lembra que eu sou vegetariano”, “quando eu disser bom dia, toca minha playlist”. Clique no círculo para marcar; botão direito apaga."));
-            ia.push(note("O que você fala é transcrito pelo reconhecimento de fala do Windows e enviado ao serviço de IA escolhido em Apple Intelligence e Siri (Gemini e Groq têm uso grátis; Ollama fica só no PC). A conversa não é guardada."));
         }
         p.groups.push(g(ia, "Assistente de voz", ""));
     }
@@ -855,6 +864,86 @@ fn barra_menus() -> Page {
 }
 
 // ================= Ilha Dinâmica (issue #8: página própria)
+fn cartoes_pc() -> Row {
+    use comum::ilha_pc::{Layout, CHAVE, TODOS};
+    use std::cell::RefCell;
+    use std::rc::Weak;
+
+    const TITULO: &str = "Cartões do Meu PC";
+    type Rascunho = Rc<RefCell<Layout>>;
+
+    fn ler() -> Rascunho {
+        Rc::new(RefCell::new(Layout::ler(&setting(CHAVE, ""))))
+    }
+
+    fn abrir() {
+        // show_page remonta a página após cada popup. O histórico não mantém uma
+        // edição viva depois de sair: Avançar volta a ler o ajuste persistido.
+        let atual = RefCell::new(Weak::new());
+        crate::push(TITULO, Rc::new(move || {
+            let rascunho = atual.borrow().upgrade().unwrap_or_else(ler);
+            atual.replace(Rc::downgrade(&rascunho));
+            pagina(rascunho)
+        }));
+    }
+
+    fn pagina(rascunho: Rascunho) -> Page {
+        let mut p = Page::default();
+        p.refresh_when_idle = Some(Rc::new(|| false));
+        let previa = rascunho.clone();
+        let amostra = custom(128.0, move |c, area| unsafe {
+            for (painel, rotulo, y) in [
+                (false, "Normal e compacto", area.top + 6.0),
+                (true, "Médio e grande", area.top + 66.0),
+            ] {
+                let (l, r) = (area.left + 10.0, area.right - 10.0);
+                text(c, rotulo, rf(l, y, r, y + 18.0), &c.note, c.text2);
+                for (cartao, x, fim) in previa.borrow().colunas(painel, l, r, 6.0) {
+                    let b = rf(x, y + 21.0, fim, y + 55.0);
+                    fill_rr(c, b, 8.0, c.control);
+                    let meio = (x + fim) / 2.0;
+                    fill_rr(c, rf(meio - 10.0, y + 47.0, meio + 10.0, y + 50.0), 1.5, gg_rgb(cartao.cor()));
+                    text(c, cartao.nome(), rf(x, y + 21.0, fim, y + 46.0), &c.note_bold_center, c.text);
+                }
+            }
+        });
+        p.groups.push(g(vec![amostra], "Prévia dos cartões", ""));
+        let mut linhas = Vec::new();
+        for cartao in TODOS {
+            let ordem = rascunho.borrow();
+            let ocultar = if ordem.pode_ocultar(cartao) { "Ocultar" } else { "!Ocultar" };
+            let opcoes = [ocultar, "1", "2", "3", "4"];
+            let (get, set) = (rascunho.clone(), rascunho.clone());
+            linhas.push(popup(cartao.nome(), &opcoes[..=ordem.ultima_posicao(cartao)],
+                move || get.borrow().posicao(cartao) as i32,
+                move |i| set.borrow_mut().mover(cartao, i as usize)));
+        }
+        linhas.push(note("Escolha a posição de cada cartão ou oculte-o. Mantenha pelo menos um cartão além da GPU. Só Aplicar salva as alterações."));
+        p.groups.push(g(linhas, "Posição dos cartões", ""));
+        let padrao = rascunho.clone();
+        p.groups.push(plain(buttons(vec![
+            ("Padrão", f0(move || {
+                padrao.replace(Layout::default());
+                rebuild();
+            })),
+            ("Cancelar", f0(crate::go_back)),
+            ("Aplicar", f0(move || {
+                let ordem = rascunho.borrow();
+                if *ordem != Layout::ler(&setting(CHAVE, "")) {
+                    set_setting(CHAVE, &ordem.valor());
+                }
+                crate::go_back();
+            })),
+        ])));
+        p
+    }
+
+    Row {
+        subpagina: Some(Subpagina { titulo: TITULO.into(), montar: || pagina(ler()), abrir: Some(abrir) }),
+        ..link(TITULO, abrir, 0xE950, C_BLUE)
+    }
+}
+
 pub fn ilha_dinamica() -> Page {
     let mut p = Page::default();
     let mut ilha = vec![toggle("Ilha Dinâmica", is1("ilha", "0"), flag_set_rb("ilha"), "Mostra no topo da tela a música tocando, timers, notificações, downloads, o volume e uma estante de arquivos. Passe o ponteiro sobre ela para abrir.")];
@@ -879,6 +968,7 @@ pub fn ilha_dinamica() -> Page {
         }, |i| {
             set_setting("ilha_tamanho", match i { 1 => "compacto", 2 => "medio", 3 => "grande", _ => "normal" })
         }));
+        ilha.push(cartoes_pc());
         ilha.push(toggle("Abrir ao passar o ponteiro", is1("ilha_passar", "1"), flag_set_rb("ilha_passar"), ""));
         // Discord (Grizzly, 04/12/2026): a ilha ficava escondida atrás da barra do monitor; desce a ilha (0 = no topo)
         ilha.push(slider("Distância do topo", 0.0, 120.0, || num("ilha_desvio_y", "0"), |v| set_setting("ilha_desvio_y", &format!("{}", v.round() as i32)), "No topo", "Mais abaixo"));
