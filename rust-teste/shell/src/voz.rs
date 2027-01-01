@@ -136,6 +136,11 @@ fn escuta(to: isize, msg: u32, gen: i32, tag: &str) -> Result<()> {
         if gen != GEN.load(Ordering::SeqCst) {
             return Ok(());
         }
+        // O ajuste pode ter mudado durante a preparação do Windows ou antes de uma nova tentativa.
+        if somente_local() {
+            manda(to, msg, gen, Tipo::Erro, erro_mudanca());
+            return Ok(());
+        }
         let op = rec.RecognizeAsync()?;
         *g = Some(op.clone());
         op
@@ -146,33 +151,7 @@ fn escuta(to: isize, msg: u32, gen: i32, tag: &str) -> Result<()> {
     manda(to, msg, gen, Tipo::Final, t);
     Ok(())
 }
-/// começa a ouvir; o texto vai para `to` com a mensagem `msg`
-// ---- a escuta pela nuvem (01/12/2026: no PC do usuário o reconhecimento do Windows voltava vazio, estados 0 e 6). O
-// Shell grava o microfone (16 kHz mono), corta quando a pessoa para de falar e manda o áudio para transcrever na OpenAI
-// (gpt-4o-mini-transcribe) ou no Gemini, com a chave já colada para a Siri (a do motor da voz primeiro). Sem nenhuma
-// chave, ou com ilha_ia_ouvir=windows, fica o reconhecimento do Windows. (O mesmo do C++.)
-#[allow(dead_code)]
-fn provedor_de_ouvir() -> usize {
-    if shell::setting("ilha_ia_ouvir", "auto") == "windows" {
-        return 0;
-    }
-    let oa = !siri::le_chave(3).is_empty();
-    let ge = !siri::le_chave(1).is_empty();
-    let m = shell::setting("ilha_ia_motor", "windows");
-    if m == "gemini" && ge {
-        return 1;
-    }
-    if m == "openai" && oa {
-        return 3;
-    }
-    if oa {
-        3
-    } else if ge {
-        1
-    } else {
-        0
-    }
-}
+// Os provedores de transcrição de áudio são escolhidos em voz_stt.rs, independentemente da síntese.
 fn base64(b: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut o = String::with_capacity(b.len() * 4 / 3 + 4);
@@ -324,85 +303,43 @@ fn transcreve(pcm: &[u8], p: usize) -> std::result::Result<String, String> {
     Ok(t)
 }
 
-pub fn ouvir(to: HWND, msg: u32) {
-    para_ditado();
-    let gen = GEN.fetch_add(1, Ordering::SeqCst) + 1;
-    ATIVA.store(true, Ordering::SeqCst);
-    PAL_GEN.fetch_add(1, Ordering::SeqCst); // a palavra de ativação larga o microfone antes; volta no fim
-    let to = to.0 as isize;
-    std::thread::spawn(move || {
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+/// Reconhecimento do Windows, só quando autorizado pela rota de entrada.
+fn ouvir_windows(to: isize, msg: u32, gen: i32) {
+    let tag = idioma_de_fala();
+    let mut res = escuta(to, msg, gen, &tag);
+    // Discord (kuronamii): o idioma do WacOS sem o pacote de fala certo no Windows dava "Não deu para ouvir";
+    // tenta de novo no idioma de fala do próprio Windows antes de mostrar o erro
+    if let Err(e) = &res {
+        let hr = e.code().0 as u32;
+        if !tag.is_empty() && ![0x8007_04C7, 0x8004_5509, 0x8007_0005].contains(&hr) && gen == GEN.load(Ordering::SeqCst) {
+            log!("voz: erro 0x{hr:08X} em {tag}; tentando no idioma de fala do Windows");
+            res = escuta(to, msg, gen, "");
         }
-        for _ in 0..40 {
-            if !PAL_ATIVA.load(Ordering::SeqCst) {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50)); // até 2 s para a escuta da palavra fechar
-        }
-        // 02/12/2026: a cadeia grátis (Whisper local -> Groq; OpenAI/Gemini só quando escolhidos), em voz_ouvir.rs
-        let cad = cadeia();
-        if !cad.is_empty() {
-            // a gravação própria e a transcrição; o Whisper já abre enquanto a pessoa fala
-            whisper_prepara();
-            log!("voz: ouvindo (gravação; transcrição: {})", cad.iter().map(|f| f.nome()).collect::<Vec<_>>().join(" -> "));
-            match grava(gen) {
-                Err(()) => manda(to, msg, gen, Tipo::Erro, tr("Não deu para ouvir agora. Confira se há um microfone ligado.")),
-                Ok(pcm) if pcm.is_empty() => manda(to, msg, gen, Tipo::Final, String::new()),
-                Ok(pcm) => {
-                    manda(to, msg, gen, Tipo::Parcial, tr("Entendendo…"));
-                    match transcreve_cadeia(&pcm, &cad) {
-                        Ok(t) => manda(to, msg, gen, Tipo::Final, t),
-                        Err(e) => manda(to, msg, gen, Tipo::Erro, e),
-                    }
+    }
+    if let Err(e) = res {
+        let hr = e.code().0 as u32;
+        // 0x800704C7: cancelada pela pessoa (clicou no microfone de novo, fechou o painel)
+        if hr != 0x8007_04C7 {
+            log!("voz: erro 0x{hr:08X} {}", e.message());
+            if hr == 0x8004_5509 {
+                // o reconhecimento online está desligado: abre a página do Windows onde se liga (Privacidade > Fala)
+                if gen == GEN.load(Ordering::SeqCst) {
+                    shell::abrir(Some("open"), "ms-settings:privacy-speech", "", "", SW_SHOWNORMAL);
                 }
-            }
-            if gen == GEN.load(Ordering::SeqCst) {
-                ATIVA.store(false, Ordering::SeqCst);
-                retoma_palavra();
-            }
-            return;
-        }
-        let tag = idioma_de_fala();
-        let mut res = escuta(to, msg, gen, &tag);
-        // Discord (kuronamii): o idioma do WacOS sem o pacote de fala certo no Windows dava "Não deu para ouvir";
-        // tenta de novo no idioma de fala do próprio Windows antes de mostrar o erro
-        if let Err(e) = &res {
-            let hr = e.code().0 as u32;
-            if !tag.is_empty() && ![0x8007_04C7, 0x8004_5509, 0x8007_0005].contains(&hr) && gen == GEN.load(Ordering::SeqCst) {
-                log!("voz: erro 0x{hr:08X} em {tag}; tentando no idioma de fala do Windows");
-                res = escuta(to, msg, gen, "");
+                manda(to, msg, gen, Tipo::Privacidade, tr("Para ditar, ligue o \"Reconhecimento de fala online\" em Configurações do Windows > Privacidade > Fala."));
+            } else if hr == 0x8007_0005 {
+                manda(to, msg, gen, Tipo::Erro, tr("O Windows não deixou usar o microfone. Libere em Configurações > Privacidade > Microfone."));
+            } else {
+                manda(to, msg, gen, Tipo::Erro, tr("Não deu para ouvir agora. Confira se há um microfone ligado."));
             }
         }
-        if let Err(e) = res {
-            let hr = e.code().0 as u32;
-            // 0x800704C7: cancelada pela pessoa (clicou no microfone de novo, fechou o painel)
-            if hr != 0x8007_04C7 {
-                log!("voz: erro 0x{hr:08X} {}", e.message());
-                if hr == 0x8004_5509 {
-                    // o reconhecimento online está desligado: abre a página do Windows onde se liga (Privacidade > Fala)
-                    if gen == GEN.load(Ordering::SeqCst) {
-                        shell::abrir(Some("open"), "ms-settings:privacy-speech", "", "", SW_SHOWNORMAL);
-                    }
-                    manda(to, msg, gen, Tipo::Privacidade, tr("Para ditar, ligue o \"Reconhecimento de fala online\" em Configurações do Windows > Privacidade > Fala."));
-                } else if hr == 0x8007_0005 {
-                    manda(to, msg, gen, Tipo::Erro, tr("O Windows não deixou usar o microfone. Libere em Configurações > Privacidade > Microfone."));
-                } else {
-                    manda(to, msg, gen, Tipo::Erro, tr("Não deu para ouvir agora. Confira se há um microfone ligado."));
-                }
-            }
-        }
-        {
-            let mut g = OP.lock().unwrap();
-            if gen == GEN.load(Ordering::SeqCst) {
-                *g = None;
-                ATIVA.store(false, Ordering::SeqCst);
-            }
-        }
+    }
+    {
+        let mut g = OP.lock().unwrap();
         if gen == GEN.load(Ordering::SeqCst) {
-            retoma_palavra();
+            *g = None;
         }
-    });
+    }
 }
 
 // ---------------------------------------------------------------- fala (a resposta da IA da Ilha em voz alta)
@@ -482,6 +419,7 @@ fn wo_toca_taxa(pcm: &[u8], gen: i32, taxa: u32) -> bool {
     true
 }
 include!("voz_azure.rs");
+include!("voz_stt.rs");
 include!("voz_ouvir.rs");
 include!("voz_fish_eleven.rs");
 /// o volume da voz do assistente (Ajustes da Ilha, ilha_ia_volume 0..100)
@@ -1055,13 +993,6 @@ fn frases(t: &str) -> Vec<String> {
     v.retain(|x| x.chars().any(|c| c.is_alphanumeric()));
     v
 }
-/// o PCM e a taxa de um WAV
-fn wav_pcm(b: &[u8]) -> Option<(&[u8], u32)> {
-    let f = b.windows(4).position(|w| w == b"fmt ")?;
-    let taxa = u32::from_le_bytes(b.get(f + 12..f + 16)?.try_into().ok()?);
-    let d = b.windows(4).position(|w| w == b"data")?;
-    Some((b.get(d + 8..)?, taxa.clamp(8000, 48000)))
-}
 /// fala pelo Piper aberto; None = o processo não serviu (aí abre um por fala, como antes)
 fn fala_piper_aberto(texto: &str, exe: &std::path::Path, modelo: &std::path::Path, gen: i32, t0: u64) -> Option<bool> {
     use std::io::Write;
@@ -1439,8 +1370,8 @@ fn escuta_palavra(to: isize, msg: u32, nome: &str, gen: i32) -> Result<u32> {
             if conf != SpeechRecognitionConfidence::High && conf != SpeechRecognitionConfidence::Medium {
                 return Ok(());
             }
-            log!("voz: palavra de ativação (\"{}\", confiança {:?})", r.Text()?, conf);
-            if gen == PAL_GEN.load(Ordering::SeqCst) {
+            log!("voz: palavra de ativação (confiança {:?})", conf);
+            if gen == PAL_GEN.load(Ordering::SeqCst) && !somente_local() {
                 unsafe {
                     let _ = PostMessageW(HWND(to as *mut _), msg, WPARAM(0), LPARAM(0));
                 }
@@ -1455,9 +1386,12 @@ fn escuta_palavra(to: isize, msg: u32, nome: &str, gen: i32) -> Result<u32> {
         }
         Ok(())
     }))?;
+    if somente_local() {
+        return Ok(1000);
+    }
     ses.StartAsync()?.get()?;
     let inicio = std::time::Instant::now();
-    log!("voz: esperando a palavra \"{nome}\" ({})", if tag.is_empty() { "idioma de fala do Windows" } else { &tag });
+    log!("voz: esperando a palavra ({})", if tag.is_empty() { "idioma de fala do Windows" } else { &tag });
     let mut t = 0u32;
     let mut troca = false;
     while gen == PAL_GEN.load(Ordering::SeqCst) && fim.load(Ordering::SeqCst) < 0 {
@@ -1465,8 +1399,8 @@ fn escuta_palavra(to: isize, msg: u32, nome: &str, gen: i32) -> Result<u32> {
         // a cada ~5 s: se o Whisper ficou pronto (a pessoa usou o assistente), a escuta do nome volta para ele.
         // Antes ela ficava no reconhecimento do Windows até o Shell reiniciar
         t += 1;
-        if t % 34 == 0 && palavra_pelo_whisper() {
-            log!("voz: o Whisper ficou pronto; a escuta do nome volta para ele");
+        if somente_local() || (t % 34 == 0 && rota_nome() == EscutaNome::Whisper) {
+            log!("voz: a escuta do nome saiu do reconhecimento do Windows");
             troca = true;
             break;
         }
@@ -1513,7 +1447,11 @@ pub fn palavra(to: HWND, msg: u32, nome: &str) {
         }
         PAL_ATIVA.store(true, Ordering::SeqCst);
         // (02/12/2026) com o Whisper pronto, o nome é ouvido por ele (o reconhecimento do Windows errava muito)
-        let espera = if palavra_pelo_whisper() { Ok(escuta_palavra_whisper(to, msg, &nome, gen)) } else { escuta_palavra(to, msg, &nome, gen) };
+        let espera = match rota_nome() {
+            EscutaNome::Whisper => Ok(escuta_palavra_whisper(to, msg, &nome, gen)),
+            EscutaNome::Windows => escuta_palavra(to, msg, &nome, gen),
+            EscutaNome::Pausa => Ok(5000), // só local e inativo ou sem modelo: reavalia sem abrir o microfone
+        };
         let espera = match espera {
             Ok(e) => e,
             Err(e) => {
