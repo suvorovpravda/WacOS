@@ -1302,19 +1302,17 @@ struct Disco {
     nome: String,
     livre: u64,
     total: u64,
-    ler: f64,
-    esc: f64,
+    ler: Option<f64>,
+    esc: Option<f64>,
     hist: VecDeque<f32>,
     fora: bool,
 }
 #[derive(Default, Clone)]
 struct PcInfo {
     gpu: VecDeque<f32>,
-    gpu_now: f32,
-    temp: f32,
+    temp: Option<u32>,
     gpu_nome: String,
     discos: Vec<Disco>,
-    tem_gpu: bool,
 }
 static PCI: Mutex<Option<PcInfo>> = Mutex::new(None);
 static PC_OLHA: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1328,6 +1326,7 @@ fn pc_olha() {
     }
     PC_OLHA.store(unsafe { GetTickCount64() }, Ordering::Relaxed);
     if !PC_RODA.swap(true, Ordering::SeqCst) {
+        *PCI.lock().unwrap() = None; // a coleta anterior parou há pelo menos 20 s
         std::thread::spawn(pc_thread);
     }
 }
@@ -1441,49 +1440,34 @@ fn pc_thread() {
             discos = pc_discos(&discos);
         }
         let ok = pq != 0 && unsafe { PdhCollectQueryData(pq) } == 0;
-        let (mut gpu, mut temp) = (-1.0f32, -1.0f32);
+        let (mut gpu, mut temp) = (None, None);
         let mut nome = String::new();
         if let Some(n) = &nv {
             let mut u = [0u32; 2];
-            if unsafe { (n.util)(n.dev, &mut u) } == 0 {
-                gpu = u[0] as f32 / 100.0;
+            if unsafe { (n.util)(n.dev, &mut u) } == 0 && u[0] <= 100 {
+                gpu = Some(u[0] as f32 / 100.0);
             }
             let mut tt = 0u32;
             if unsafe { (n.temp)(n.dev, 0, &mut tt) } == 0 {
-                temp = tt as f32;
+                temp = Some(tt);
             }
             nome = n.nome.clone();
         }
-        if ok {
-            if gpu < 0.0 && c_gpu != 0 {
-                let soma: f64 = le(c_gpu).iter().map(|x| x.1).sum();
-                gpu = (soma as f32 / 100.0).clamp(0.0, 1.0);
-            }
-            let (lr, es) = (le(c_ler), le(c_esc));
-            for d in discos.iter_mut() {
-                d.ler = lr.iter().find(|x| x.0.eq_ignore_ascii_case(&d.raiz)).map(|x| x.1).unwrap_or(0.0);
-                d.esc = es.iter().find(|x| x.0.eq_ignore_ascii_case(&d.raiz)).map(|x| x.1).unwrap_or(0.0);
-                d.hist.push_back((d.ler + d.esc) as f32);
-                while d.hist.len() > 40 {
-                    d.hist.pop_front();
-                }
-            }
+        if ok && gpu.is_none() {
+            gpu = gpu_pdh(&le(c_gpu));
+        }
+        let (lr, es) = if ok { (le(c_ler), le(c_esc)) } else { (vec![], vec![]) };
+        for d in &mut discos {
+            d.ler = disco_pdh(&lr, &d.raiz);
+            d.esc = disco_pdh(&es, &d.raiz);
+            amostra(&mut d.hist, d.ler.zip(d.esc).map(|(r, w)| (r + w) as f32));
         }
         {
             let mut g = PCI.lock().unwrap();
             let pi = g.get_or_insert_with(PcInfo::default);
-            pi.tem_gpu = gpu >= 0.0;
-            pi.gpu_now = gpu.max(0.0);
             pi.temp = temp;
-            if !nome.is_empty() {
-                pi.gpu_nome = nome;
-            }
-            if gpu >= 0.0 {
-                pi.gpu.push_back(gpu);
-                while pi.gpu.len() > 40 {
-                    pi.gpu.pop_front();
-                }
-            }
+            pi.gpu_nome = nome;
+            amostra(&mut pi.gpu, gpu);
             pi.discos = discos.clone();
         }
         post(WM_IL_PCINFO, 0, 0);
@@ -1500,8 +1484,6 @@ const WM_IL_PCINFO: u32 = WM_APP + 77;
 /// o gráfico vivo: linha suave com degradê embaixo e o ponto de agora brilhando
 unsafe fn linha_viva(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, d: &VecDeque<f32>, r: RectF, mx: f32, c: Cor) {
     if d.len() < 2 {
-        br.SetColor(&tinta(&alfa(c, 0.25)));
-        dc.DrawLine(pt(r.left, r.bottom - 0.5), pt(r.right, r.bottom - 0.5), br, 1.0, None);
         return;
     }
     let step = (r.right - r.left) / 39.0;
@@ -1549,44 +1531,38 @@ unsafe fn px_pc(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: RectF) {
     let f = fonts();
     pc_olha();
     let pi = pc_info();
-    let gap = 8.0;
-    let cw = (ca.right - ca.left - 3.0 * gap) / 4.0;
     let chh = 112.0;
-    let net_max = st.st.net.iter().fold(50e3f32, |a, v| a.max(*v)) * 1.1;
     let azul = col(0.35, 0.65, 1.0, 1.0);
-    let roxo = hexcor(0xb18cff, 1.0);
-    let temp = if pi.temp > 0.0 { format!("{} °C", pi.temp.round()) } else { String::new() };
-    let cartoes: [(&str, &str, (u32, u32), String, String, &VecDeque<f32>, f32, Cor); 4] = [
-        ("CPU", "chart.bar.fill", (0x5aa9ff, 0x2f6bff), format!("{}%", (st.st.cpu_now * 100.0).round()), String::new(), &st.st.cpu, 1.0, azul),
-        ("Memória", "rectangle.split.3x1.fill", (0x4fd88a, 0x1fae5c), format!("{}%", (st.st.mem_now * 100.0).round()), String::new(), &st.st.mem, 1.0, GREEN),
-        ("GPU", "display", (0xb18cff, 0x7a4dff), if pi.tem_gpu { format!("{}%", (pi.gpu_now * 100.0).round()) } else { "—".into() }, temp, &pi.gpu, 1.0, roxo),
-        ("Rede", "network", (0xffcf4a, 0xff9d00), format!("↓ {}", rate(st.st.down)), format!("↑ {}", rate(st.st.up)), &st.st.net, net_max, ORANGE),
-    ];
-    for (i, (nome, simb, cores, val, sub, d, mx, c)) in cartoes.iter().enumerate() {
-        let x = ca.left + i as f32 * (cw + gap);
-        let r = rf(x, ca.top, x + cw, ca.top + chh);
+    for (id, x, fim) in st.cartoes_pc.colunas(true, ca.left, ca.right, 8.0) {
+        let Some(m) = medida_pc(&st.st, id, Some(&pi)) else { continue };
+        let (simb, fundo) = match id {
+            Cartao::Cpu => ("chart.bar.fill", 0x2f6bff),
+            Cartao::Memoria => ("rectangle.split.3x1.fill", 0x1fae5c),
+            Cartao::Gpu => ("display", 0x7a4dff),
+            Cartao::Rede => ("network", 0xff9d00),
+        };
+        let r = rf(x, ca.top, fim, ca.top + chh);
         cartao(dc, br, r, 14.0, false);
-        quadradinho(dc, br, rf(r.left + 10.0, r.top + 10.0, r.left + 28.0, r.top + 28.0), *cores, simb);
-        text(dc, br, &tr(nome), &f.small, rf(r.left + 34.0, r.top + 10.0, r.right - 6.0, r.top + 28.0), GRAY);
-        let grande = i < 3;
-        text(dc, br, val, &fonte_n(if grande { 22.0 } else { 14.0 }, DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING), rf(r.left + 10.0, r.top + 32.0, r.right - 6.0, r.top + if grande { 60.0 } else { 50.0 }), WHITE);
-        if !sub.is_empty() {
-            text(dc, br, sub, &f.small, rf(r.left + 10.0, r.top + if grande { 58.0 } else { 48.0 }, r.right - 6.0, r.top + if grande { 72.0 } else { 62.0 }), if i == 2 { ORANGE } else { GRAY });
+        quadradinho(dc, br, rf(r.left + 10.0, r.top + 10.0, r.left + 28.0, r.top + 28.0), (id.cor(), fundo), simb);
+        text(dc, br, &tr(id.nome()), &f.small, rf(r.left + 34.0, r.top + 10.0, r.right - 6.0, r.top + 28.0), GRAY);
+        let grande = id != Cartao::Rede;
+        text(dc, br, &m.valor, &fonte_n(if grande { 22.0 } else { 14.0 }, DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING), rf(r.left + 10.0, r.top + 32.0, r.right - 6.0, r.top + if grande { 60.0 } else { 50.0 }), WHITE);
+        if id == Cartao::Gpu {
+            let y = r.top + 58.0;
+            text(dc, br, &m.detalhe, &f.small, rf(x + 10.0, y, fim - 6.0, y + 14.0), ORANGE);
+            if !pi.gpu_nome.is_empty() {
+                let inicio = x + 16.0 + largura_texto(&m.detalhe, &f.small);
+                text(dc, br, &pi.gpu_nome, &fonte_n(8.5, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING), rf(inicio, y, fim - 8.0, y + 14.0), GRAY2);
+            }
+        } else if id == Cartao::Rede {
+            text(dc, br, &m.detalhe, &f.small, rf(x + 10.0, r.top + 48.0, fim - 6.0, r.top + 62.0), GRAY);
         }
-        linha_viva(dc, br, d, rf(r.left + 8.0, r.top + 74.0, r.right - 8.0, r.bottom - 8.0), *mx, *c);
-    }
-    if !pi.gpu_nome.is_empty() {
-        let x = ca.left + 2.0 * (cw + gap);
-        text(dc, br, &pi.gpu_nome, &fonte_n(8.5, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING), rf(x + 10.0, ca.top + 58.0, x + cw - 8.0, ca.top + 72.0), GRAY2);
+        linha_viva(dc, br, m.hist, rf(x + 8.0, r.top + 74.0, fim - 8.0, r.bottom - 8.0), m.max, m.cor);
     }
     // os discos
     let mut y = ca.top + chh + 14.0;
     text(dc, br, &tr("Discos"), &f.small, rf(ca.left + 2.0, y, ca.right, y + 14.0), GRAY);
     y += 18.0;
-    let tem_bat = {
-        let mut ps = SYSTEM_POWER_STATUS::default();
-        GetSystemPowerStatus(&mut ps).is_ok() && ps.BatteryFlag & 128 == 0 && ps.BatteryLifePercent <= 100
-    };
     let fim = ca.bottom - 30.0;
     // os discos só pela thread (GetVolumeInformation num disco externo dormindo pode levar segundos: nunca na interface)
     let discos: Vec<Disco> = pi.discos.clone();
@@ -1627,9 +1603,8 @@ unsafe fn px_pc(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: RectF) {
         text(dc, br, &t, &f.sub, rf(r.left + 28.0, r.top, r.right - 6.0, r.bottom), WHITE);
         *x += wdt + 8.0;
     };
-    if tem_bat {
-        let mut ps = SYSTEM_POWER_STATUS::default();
-        let _ = GetSystemPowerStatus(&mut ps);
+    let mut ps = SYSTEM_POWER_STATUS::default();
+    if GetSystemPowerStatus(&mut ps).is_ok() && ps.BatteryFlag & 128 == 0 && ps.BatteryLifePercent <= 100 {
         let carregando = ps.ACLineStatus == 1;
         let pct = ps.BatteryLifePercent as u32;
         let resta = if !carregando && ps.BatteryLifeTime != u32::MAX { format!(" · {}", comum::tempodetela::horas_min(ps.BatteryLifeTime / 3600, ps.BatteryLifeTime / 60 % 60)) } else if carregando { format!(" · {}", tr("carregando")) } else { String::new() };
@@ -2224,20 +2199,23 @@ fn px_foto(modo: &str) {
                 st.st.mem.push_back(0.72 + 0.03 * (x * 0.5).cos());
                 st.st.net.push_back(120e3 * (1.0 + (x * 1.7).sin()));
             }
-            (st.st.cpu_now, st.st.mem_now, st.st.down, st.st.up) = (0.31, 0.75, 180e3, 24e3);
-            let mut pi = PcInfo { tem_gpu: true, gpu_now: 0.42, temp: 58.0, ..Default::default() };
+            amostra(&mut st.st.cpu, Some(0.31));
+            st.st.memoria(Some(75));
+            st.st.rede = Some((180e3, 24e3));
+            let mut pi = PcInfo { temp: Some(58), ..Default::default() };
             if let Some(n) = nvml_abre() {
                 pi.gpu_nome = n.nome;
             }
             for i in 0..40 {
                 pi.gpu.push_back(0.35 + 0.2 * (i as f32 / 4.0).sin().abs());
             }
+            amostra(&mut pi.gpu, Some(0.42));
             pi.discos = pc_discos(&[]);
             for (k, d) in pi.discos.iter_mut().enumerate() {
                 for i in 0..40 {
                     d.hist.push_back(2e6 * (1.0 + ((i + k * 7) as f32 / 3.0).sin()));
                 }
-                (d.ler, d.esc) = (1.2e6 + k as f64 * 3e5, 3.4e5);
+                (d.ler, d.esc) = (Some(1.2e6 + k as f64 * 3e5), Some(3.4e5));
             }
             *PCI.lock().unwrap() = Some(pi);
         }
