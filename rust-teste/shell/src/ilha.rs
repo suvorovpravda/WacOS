@@ -45,6 +45,11 @@ use crate::som;
 use crate::mesa;
 use crate::{anim, apps, central, liquid, log, menubar, shell, tray, ui};
 
+#[path = "ilha_medidas.rs"]
+mod medidas_pc;
+use medidas_pc::{amostra, disco_pdh, gpu_pdh, percentual, rate, Stats};
+use comum::ilha_pc::Cartao;
+
 const WM_IL_FRAME: u32 = WM_APP + 1;
 const WM_IL_MEDIA: u32 = WM_APP + 2;
 const WM_IL_CAPS: u32 = WM_APP + 3;
@@ -430,16 +435,6 @@ struct Hit {
     r: RectF,
     arg: i32,
 }
-#[derive(Default)]
-struct Stats {
-    cpu: VecDeque<f32>,
-    mem: VecDeque<f32>,
-    net: VecDeque<f32>,
-    cpu_now: f32,
-    mem_now: f32,
-    down: f64,
-    up: f64,
-}
 #[derive(Clone)]
 struct Fonts {
     title: IDWriteTextFormat,
@@ -557,13 +552,9 @@ struct S {
     /// a geração do dispositivo da interface (ui::gpu_geracao) em que art e shelf_icons foram feitos
     ger_ui: u32,
     st: Stats,
-    last_idle: u64,
-    last_kern: u64,
+    cartoes_pc: ilha_pc::Layout,
     /// a última amostra do Sistema (anim::now)
     stats_at: f64,
-    last_user: u64,
-    last_net_at: f64,
-    net_last: HashMap<u32, (u32, u32)>,
     hits: Vec<Hit>,
     hover_hit: HitId,
     hover_arg: i32,
@@ -669,12 +660,8 @@ fn s() -> &'static mut S {
         shelf_icons: HashMap::new(),
         ger_ui: 0,
         st: Stats::default(),
-        last_idle: 0,
-        last_kern: 0,
+        cartoes_pc: ilha_pc::Layout::default(),
         stats_at: 0.0,
-        last_user: 0,
-        last_net_at: 0.0,
-        net_last: HashMap::new(),
         hits: Vec::new(),
         hover_hit: HitId::None,
         hover_arg: -1,
@@ -2272,27 +2259,22 @@ fn step_bars() {
 }
 
 // ================= Sistema
+fn layout_pc() -> ilha_pc::Layout {
+    ilha_pc::Layout::ler(&shell::setting(ilha_pc::CHAVE, ""))
+}
 fn sample_stats() {
     let st = s();
     st.stats_at = anim::now();
     unsafe {
         let (mut fi, mut fk, mut fu) = (FILETIME::default(), FILETIME::default(), FILETIME::default());
-        if GetSystemTimes(Some(&mut fi), Some(&mut fk), Some(&mut fu)).is_ok() {
+        let tempos = GetSystemTimes(Some(&mut fi), Some(&mut fk), Some(&mut fu)).ok().map(|_| {
             let q = |f: FILETIME| ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64;
-            let (i, k, u) = (q(fi), q(fk), q(fu));
-            if st.last_kern != 0 {
-                let di = i - st.last_idle;
-                let dt = (k - st.last_kern) + (u - st.last_user);
-                st.st.cpu_now = if dt != 0 { (1.0 - di as f32 / dt as f32).clamp(0.0, 1.0) } else { 0.0 };
-                st.st.cpu.push_back(st.st.cpu_now);
-            }
-            (st.last_idle, st.last_kern, st.last_user) = (i, k, u);
-        }
+            (q(fi), q(fk), q(fu))
+        });
+        st.st.processador(tempos);
         let mut ms = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
-        if GlobalMemoryStatusEx(&mut ms).is_ok() {
-            st.st.mem_now = ms.dwMemoryLoad as f32 / 100.0;
-            st.st.mem.push_back(st.st.mem_now);
-        }
+        st.st.memoria(GlobalMemoryStatusEx(&mut ms).ok().map(|_| ms.dwMemoryLoad));
+        let mut atuais = HashMap::new();
         // o GetIfTable clássico, contadores de 32 bits (a diferença em u32 já trata a virada)
         let mut sz = 0u32;
         let _ = GetIfTable(None, &mut sz, false);
@@ -2302,7 +2284,6 @@ fn sample_stats() {
             if GetIfTable(Some(t), &mut sz, false) == 0 {
                 let n = (*t).dwNumEntries as usize;
                 let rows = std::slice::from_raw_parts((*t).table.as_ptr(), n);
-                let (mut din, mut dout) = (0u64, 0u64);
                 for r in rows {
                     if r.dwType == MIB_IF_TYPE_LOOPBACK || r.dwOperStatus != INTERNAL_IF_OPER_STATUS(5) {
                         continue;
@@ -2310,34 +2291,11 @@ fn sample_stats() {
                     if r.dwType != MIB_IF_TYPE_ETHERNET && r.dwType != IF_TYPE_IEEE80211 {
                         continue;
                     }
-                    if let Some(&(i0, o0)) = st.net_last.get(&r.dwIndex) {
-                        din += r.dwInOctets.wrapping_sub(i0) as u64;
-                        dout += r.dwOutOctets.wrapping_sub(o0) as u64;
-                    }
-                    st.net_last.insert(r.dwIndex, (r.dwInOctets, r.dwOutOctets));
+                    atuais.insert(r.dwIndex, (r.dwInOctets, r.dwOutOctets));
                 }
-                let now = anim::now();
-                if st.last_net_at > 0.0 && now > st.last_net_at {
-                    let secs = (now - st.last_net_at) / 1000.0;
-                    st.st.down = din as f64 / secs;
-                    st.st.up = dout as f64 / secs;
-                    st.st.net.push_back((st.st.down + st.st.up) as f32);
-                }
-                st.last_net_at = now;
             }
         }
-    }
-    for d in [&mut st.st.cpu, &mut st.st.mem, &mut st.st.net] {
-        while d.len() > 40 {
-            d.pop_front();
-        }
-    }
-}
-fn rate(bps: f64) -> String {
-    if bps >= 1e6 {
-        format!("{:.1} MB/s", bps / 1e6)
-    } else {
-        format!("{:.0} KB/s", bps / 1e3)
+        st.st.trafego(st.stats_at, atuais);
     }
 }
 
@@ -2935,7 +2893,7 @@ fn update_timers() {
         // adiava o relógio para sempre (CPU 0%, memória e rede paradas). Arma só quando liga; e, se o WM_TIMER atrasar
         // (a fila cheia de quadros), a amostra vence aqui mesmo depois de 1 s
         if st.shown && st.mode == Mode::Open && st.tab == TAB_STATS {
-            if (st.st.cpu.is_empty() && st.last_kern == 0) || anim::now() - st.stats_at >= 1000.0 {
+            if !STATS_ARMADO.load(Ordering::Relaxed) || anim::now() - st.stats_at >= 1000.0 {
                 sample_stats();
             }
             if !STATS_ARMADO.swap(true, Ordering::Relaxed) {
@@ -2943,6 +2901,7 @@ fn update_timers() {
             }
         } else if STATS_ARMADO.swap(false, Ordering::Relaxed) {
             let _ = KillTimer(st.wnd, TM_STATS);
+            st.st = Stats::default(); // sem amostras enquanto fechada: não calcular médias sobre a pausa
         }
         // a IA: barrinhas e pontinhos a 30 q/s só enquanto ouve, pensa ou fala
         let a = ia();
@@ -4849,31 +4808,71 @@ unsafe fn spark(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, d: &VecDeque
         dc.DrawLine(pt(x0 + (i - 1) as f32 * step, y(d[i - 1])), pt(x0 + i as f32 * step, y(d[i])), br, 1.3, None);
     }
 }
+// A identidade do cartão determina também a escala, a cor e a segunda linha.
+struct MedidaPc<'a> {
+    valor: String,
+    detalhe: String,
+    hist: &'a VecDeque<f32>,
+    max: f32,
+    cor: Cor,
+}
+fn medida_pc<'a>(st: &'a Stats, id: Cartao, painel: Option<&'a PcInfo>) -> Option<MedidaPc<'a>> {
+    let (valor, detalhe, hist, max, cor) = match id {
+        Cartao::Cpu => (percentual(&st.cpu), String::new(), &st.cpu, 1.0, col(0.35, 0.65, 1.0, 1.0)),
+        Cartao::Memoria => (percentual(&st.mem), String::new(), &st.mem, 1.0, GREEN),
+        Cartao::Gpu => {
+            let pi = painel?;
+            let temp = pi.temp.map_or_else(|| "— °C".into(), |t| format!("{t} °C"));
+            (percentual(&pi.gpu), temp, &pi.gpu, 1.0, hexcor(id.cor(), 1.0))
+        }
+        Cartao::Rede => {
+            let max = st.net.iter().fold(50e3f32, |a, v| a.max(*v)) * 1.1;
+            (format!("↓ {}", rate(st.rede.map(|x| x.0))), format!("↑ {}", rate(st.rede.map(|x| x.1))), &st.net, max, ORANGE)
+        }
+    };
+    Some(MedidaPc { valor, detalhe, hist, max, cor })
+}
+
+#[test]
+fn pc_cards_keep_labels_values_and_units_when_moved() {
+    let mut stats = Stats::default();
+    let mut pi = PcInfo::default();
+    let layout = ilha_pc::Layout::ler("net,gpu,cpu");
+    let values = |st: &Stats, pi: Option<&PcInfo>| layout.colunas(pi.is_some(), 0., 300., 6.).map(|(id, _, _)| {
+        let m = medida_pc(st, id, pi).unwrap();
+        format!("{} {} {}", id.nome(), m.valor, m.detalhe).trim_end().to_owned()
+    }).collect::<Vec<_>>();
+    assert_eq!(values(&stats, None), ["Rede ↓ — ↑ —", "CPU —"]);
+    assert_eq!(values(&stats, Some(&pi)), ["Rede ↓ — ↑ —", "GPU — — °C", "CPU —"]);
+    stats.rede = Some((1.2e6, 0.));
+    amostra(&mut stats.cpu, Some(0.25));
+    amostra(&mut pi.gpu, Some(0.));
+    pi.temp = Some(0);
+    assert_eq!(values(&stats, Some(&pi)), ["Rede ↓ 1.2 MB/s ↑ 0 KB/s", "GPU 0% 0 °C", "CPU 25%"]);
+}
+
 unsafe fn draw_stats(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, b: RectF, y0: f32) {
+    draw_stats_linha(dc, br, rf(b.left + 10.0, y0 + 2.0, b.right - 10.0, y0 + BODY_H - 12.0), false);
+}
+unsafe fn draw_stats_linha(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, area: RectF, compacto: bool) {
     let st = s();
     let f = fonts();
-    let (l, r, gap) = (b.left + 10.0, b.right - 10.0, 6.0);
-    let cw = (r - l - 2.0 * gap) / 3.0;
-    let net_max = st.st.net.iter().fold(50e3f32, |a, v| a.max(*v)) * 1.1;
-    let cs = [
-        ("CPU", format!("{}%", (st.st.cpu_now * 100.0).round()), &st.st.cpu, 1.0, col(0.35, 0.65, 1.0, 1.0)),
-        ("Memória", format!("{}%", (st.st.mem_now * 100.0).round()), &st.st.mem, 1.0, GREEN),
-        ("Rede", format!("↓ {}", rate(st.st.down)), &st.st.net, net_max, ORANGE),
-    ];
-    for (i, (name, val, d, mx, c)) in cs.iter().enumerate() {
-        let x = l + i as f32 * (cw + gap);
-        let rr_ = rf(x, y0 + 2.0, x + cw, y0 + BODY_H - 12.0);
-        chip(dc, br, rr_, match st.theme {
-            Theme::Leopard => 6.0,
-            Theme::Golden => 16.0,
-            _ => 12.0,
-        }, 0.0);
-        text(dc, br, &tr(name), &f.small, rf(rr_.left + 9.0, rr_.top + 6.0, rr_.right - 6.0, rr_.top + 20.0), GRAY);
-        text(dc, br, val, if i == 2 { &f.sub } else { &f.val }, rf(rr_.left + 9.0, rr_.top + 20.0, rr_.right - 6.0, rr_.top + 42.0), WHITE);
-        if i == 2 {
-            text(dc, br, &format!("↑ {}", rate(st.st.up)), &f.small, rf(rr_.left + 9.0, rr_.top + 36.0, rr_.right - 6.0, rr_.top + 50.0), GRAY);
+    let (gap, pad, dy, rad) = if compacto {
+        (10.0, 10.0, 1.0, 14.0)
+    } else {
+        (6.0, 8.0, 0.0, match st.theme { Theme::Leopard => 6.0, Theme::Golden => 16.0, _ => 12.0 })
+    };
+    for (id, x, fim) in st.cartoes_pc.colunas(false, area.left, area.right, gap) {
+        let Some(m) = medida_pc(&st.st, id, None) else { continue };
+        let r = rf(x, area.top, fim, area.bottom);
+        chip(dc, br, r, rad, 0.0);
+        let (l, y, dir) = (x + 9.0 + dy, r.top + dy, fim - 6.0 - 2.0 * dy);
+        text(dc, br, &tr(id.nome()), &f.small, rf(l, y + 6.0, dir, y + 20.0), GRAY);
+        text(dc, br, &m.valor, if id == Cartao::Rede { &f.sub } else { &f.val }, rf(l, y + 20.0, dir, y + 42.0), WHITE);
+        if !m.detalhe.is_empty() {
+            text(dc, br, &m.detalhe, &f.small, rf(l, y + 36.0 + dy, dir, y + 50.0 + dy), GRAY);
         }
-        spark(dc, br, d, rf(rr_.left + 8.0, rr_.top + 54.0, rr_.right - 8.0, rr_.bottom - 8.0), *mx, *c);
+        spark(dc, br, m.hist, rf(x + pad, r.top + 54.0, fim - pad, r.bottom - 8.0), m.max, m.cor);
     }
 }
 
@@ -8094,28 +8093,8 @@ unsafe fn draw_medio_shelf(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, b
 }
 
 unsafe fn draw_medio_stats(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, b: RectF) {
-    let st = s();
-    let f = fonts();
-    let (l, r, gap) = (b.left + 16.0, b.right - 16.0, 10.0);
-    text(dc, br, &tr("Sistema"), &fonte_painel(14.0, DWRITE_FONT_WEIGHT_BOLD), rf(l + 4.0, b.top + 18.0, b.right - 60.0, b.top + 38.0), WHITE);
-    let cw = (r - l - 2.0 * gap) / 3.0;
-    let net_max = st.st.net.iter().fold(50e3f32, |a, v| a.max(*v)) * 1.1;
-    let cs = [
-        ("CPU", format!("{}%", (st.st.cpu_now * 100.0).round()), &st.st.cpu, 1.0, col(0.35, 0.65, 1.0, 1.0)),
-        ("Memória", format!("{}%", (st.st.mem_now * 100.0).round()), &st.st.mem, 1.0, GREEN),
-        ("Rede", format!("↓ {}", rate(st.st.down)), &st.st.net, net_max, ORANGE),
-    ];
-    for (i, (name, val, d, mx, c)) in cs.iter().enumerate() {
-        let x = l + i as f32 * (cw + gap);
-        let rr_ = rf(x, b.top + 46.0, x + cw, b.bottom - 14.0);
-        chip(dc, br, rr_, 14.0, 0.0);
-        text(dc, br, &tr(name), &f.small, rf(rr_.left + 10.0, rr_.top + 7.0, rr_.right - 8.0, rr_.top + 21.0), GRAY);
-        text(dc, br, val, if i == 2 { &f.sub } else { &f.val }, rf(rr_.left + 10.0, rr_.top + 21.0, rr_.right - 8.0, rr_.top + 43.0), WHITE);
-        if i == 2 {
-            text(dc, br, &format!("↑ {}", rate(st.st.up)), &f.small, rf(rr_.left + 10.0, rr_.top + 38.0, rr_.right - 8.0, rr_.top + 52.0), GRAY);
-        }
-        spark(dc, br, d, rf(rr_.left + 10.0, rr_.top + 54.0, rr_.right - 10.0, rr_.bottom - 8.0), *mx, *c);
-    }
+    text(dc, br, &tr("Sistema"), &fonte_painel(14.0, DWRITE_FONT_WEIGHT_BOLD), rf(b.left + 20.0, b.top + 18.0, b.right - 60.0, b.top + 38.0), WHITE);
+    draw_stats_linha(dc, br, rf(b.left + 16.0, b.top + 46.0, b.right - 16.0, b.bottom - 14.0), true);
 }
 
 unsafe fn draw_medio_body(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, b: RectF) {
@@ -9845,6 +9824,10 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, wp: WPARAM, l: LPARAM) -> LRESU
                     post(WM_IL_MEDIA, 1, 0); // w = 1: aplica mesmo sem mídia
                 }
                 TM_STATS => {
+                    // Um WM_TIMER já enfileirado pode chegar após KillTimer ou logo após a amostra de update_timers.
+                    if !STATS_ARMADO.load(Ordering::Relaxed) || anim::now() - st.stats_at < 500.0 {
+                        return LRESULT(0);
+                    }
                     sample_stats();
                     if !st.running {
                         paint();
@@ -10598,6 +10581,7 @@ pub fn reload() {
     st.vol_on = shell::setting("ilha_volume", "1") != "0";
     st.copy_on = shell::setting("ilha_copiado", "1") != "0";
     st.hover_open = shell::setting("ilha_passar", "1") != "0";
+    st.cartoes_pc = layout_pc();
     // a posição e o "aparecer com a barra oculta" (Discord, 04/12/2026); ver DESVIO_Y e NO_TOPO
     NO_TOPO.store(shell::setting("ilha_no_topo", "0") == "1" && shell::setting("barra_ocultar", "0") == "1", Ordering::Relaxed);
     let dy = shell::setting("ilha_desvio_y", "0").trim().parse::<f32>().unwrap_or(0.0).clamp(0.0, 200.0).round() as i32;
@@ -11016,6 +11000,8 @@ pub fn foto(tela_w: f32, estilo: &str, modo: &str) {
     st.theme = theme_now();
     make_fonts();
     st.on = true;
+    st.cartoes_pc = layout_pc();
+    st.st = Stats::default();
     // "notch+vidro": a foto com o fundo de vidro (ilha_vidro=1)
     let (estilo, com_vidro) = match estilo.split_once('+') {
         Some((e, "vidro")) => (e, true),
@@ -11052,7 +11038,9 @@ pub fn foto(tela_w: f32, estilo: &str, modo: &str) {
                 st.st.mem.push_back(0.55 + 0.02 * (x * 0.5).cos());
                 st.st.net.push_back(120e3 * (1.0 + (x * 1.7).sin()));
             }
-            (st.st.cpu_now, st.st.mem_now, st.st.down, st.st.up) = (0.31, 0.56, 180e3, 24e3);
+            amostra(&mut st.st.cpu, Some(0.31));
+            st.st.memoria(Some(56));
+            st.st.rede = Some((180e3, 24e3));
         }
         "volume" => {
             st.vol = 0.6;
